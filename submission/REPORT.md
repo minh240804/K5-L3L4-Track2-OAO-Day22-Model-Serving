@@ -50,9 +50,17 @@ Model: Qwen3-1.7B (Q4_K_M) · Ngày đo: 2026-12-08
 
 ## 3 · Quant ladder và gate
 
-Ngưỡng (đã ghi trong `submission/gate.json` trước khi đo): [điền ba ngưỡng và một câu lý do]
+Ngưỡng (đã ghi trong `submission/gate.json` trước khi đo): `max_mean_kld ≤ 0.05`, `min_same_top_pct ≥ 90%`, `max_vi_drop_pts ≤ 5` điểm %. Lý do: Trợ lý Vận hành cần giữ độ chính xác tra cứu tiếng Việt và chọn tool ổn định, chỉ chấp nhận sai lệch phân phối nhỏ và không tụt quá 5 điểm % (~1–2/30 câu) so với bản lớn nhất.
 
-[điền: bảng kích thước, tg t/s ± độ lệch, pp t/s, mean KLD, same-top %, điểm tiếng Việt, qua/trượt gate. Quant tăng tốc pha nào, không tăng tốc pha nào?]
+| Model | Kích thước | `tg128` (tok/s) | `pp512` (tok/s) | Mean KLD | Same-top % | Điểm VN | Gate |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `Qwen3-1.7B-Q4_K_M.gguf` | 1.03 GiB | 145.0 ± 2.0 | 6911 ± 114 | 0.0220 | 88.0% (87.99%) | 21/30 (70.0%) | **TRƯỢT** (cửa 1: `same-top < 90%`) |
+| `Qwen3-1.7B-Q8_0.gguf` | 1.71 GiB | 99.2 ± 2.2 | 6546 ± 98 | 0.0000 | 100.0% | 21/30 (70.0%) | **QUA** |
+
+*(Lưu ý: vì không có file base logits 16-bit riêng, KLD ở bảng trên được đo bằng `--base-model models/Qwen3-1.7B-Q8_0.gguf` trên 8 chunk × 512 token; `llama-bench` lặp 3 lần trên `NVIDIA GeForce RTX 4060 Laptop GPU`.)*
+
+- **Quant tăng tốc pha nào?** Quant tăng tốc rõ rệt pha **decode (`tg128`)**: `Q4_K_M` đạt 145.0 tok/s, nhanh hơn **1.46× (+46.2%)** so với `Q8_0` (99.2 tok/s) do decode bị giới hạn bởi băng thông bộ nhớ khi đọc toàn bộ trọng số cho từng token. Ngược lại, pha **prefill (`pp512`)** là compute-bound nên gần như không tăng tốc đáng kể (`6911` vs `6546` tok/s, chỉ chênh ~5.6%).
+- **Kết quả gate:** `Q4_K_M` đạt điểm tiếng Việt ngang `Q8_0` (cùng 21/30 = 70.0%) và `mean KLD = 0.0220 ≤ 0.05`, nhưng **trượt** cửa 1 do `same-top = 87.99% < 90%`. Theo quy tắc gate đã đặt trước khi đo, chỉ `Q8_0` qua gate.
 
 ![Quant ladder](../results/quant.svg)
 
