@@ -1,18 +1,18 @@
 # LAB 22 · Báo cáo: engine + quant nào cho Trợ lý Vận hành trên máy của chúng tôi?
 
-Nhóm: Vũ Quang Minh · Máy: [điền chip, RAM, GPU nếu có] · Engine + phiên bản: llama.cpp b13043 (1.1.1-dev)
-Model: Qwen3-1.7B (Q4_K_M) · Ngày đo: 2026-12-08
+Nhóm: Vũ Quang Minh · Máy: Windows 10, AMD64 Family 25 Model 68, NVIDIA GeForce RTX 4060 Laptop GPU · Engine + phiên bản: llama.cpp b13043 (1.1.1-dev)
+Model: Qwen3-1.7B (`Q4_K_M` và `Q8_0`) · Ngày đo: 2026-12-08 – 2026-12-09
 
 ## Khuyến nghị
 
-[điền 2–3 câu: dùng engine nào, bản quant nào, mấy slot (-np); throughput hoặc goodput tại knee dưới SLO; bản đó qua gate hay không.]
+Sử dụng engine **llama.cpp b13043** với bản **`Qwen3-1.7B-Q8_0.gguf`** và cấu hình **`-np 4`** (`-c 16384`, mỗi slot 4096 token, bố cục prompt A giữ phần tĩnh ở đầu). Bản `Q8_0` **qua gate** (70.0% task tiếng Việt, KLD = 0.0000, same-top = 100%) trong khi `Q4_K_M` trượt cửa 1 (`same-top = 87.99% < 90%`). Tại knee **2.738 req/s** dưới SLO (`TTFT p95 ≤ 2.0 s`, `ITL ≤ 100 ms`), `-np 4` đạt goodput tối đa **2.484 req/s** với `TTFT p95 = 1.04 s` và `ITL p50 = 26 ms` (tốt hơn `-np 1` vốn chỉ đạt goodput `2.132 req/s` và `TTFT p95 = 1.68 s` ở cùng knee).
 
 | | Giá trị | Lấy từ |
 |---|---|---|
-| Bản quant khuyến nghị | [điền tên file] | `results/quant.json` |
-| Số slot (-np) | [điền] | `results/sweep.json` |
-| Knee dưới SLO (req/s) | [điền] | `results/sweep.json` |
-| SLO đã ghi trước khi đo | TTFT p95 ≤ [điền] s · ITL ≤ [điền] ms | |
+| Bản quant khuyến nghị | `Qwen3-1.7B-Q8_0.gguf` | `results/quant.json` |
+| Số slot (-np) | 4 | `results/sweep.json` |
+| Knee dưới SLO (req/s) | 2.738 | `results/sweep.json` |
+| SLO đã ghi trước khi đo | TTFT p95 ≤ 2.0 s · ITL ≤ 100 ms | |
 
 ## 1 · KV calculator
 
@@ -66,10 +66,25 @@ Ngưỡng (đã ghi trong `submission/gate.json` trước khi đo): `max_mean_kl
 
 ## 4 · Knee
 
-[điền: p95 TTFT theo rate cho từng -np, knee của từng đường, đổi lại ITL thế nào khi thêm slot.]
+Đo open-loop theo nhịp Poisson (20 request/mức, dùng chung seed 22, shared prefix 3k token, `--n-predict 32` với `ignore_eos`, warm-up đủ cho mọi slot) trên `Qwen3-1.7B-Q8_0.gguf` dưới SLO **`TTFT p95 ≤ 2.0 s`** và **`ITL ≤ 100 ms`**:
+
+| `-np` | Knee (req/s) | `p95 TTFT` tại knee (s) | Goodput max (req/s) | `ITL p50` tải nhẹ (ms) | `ITL p50` tại knee (ms) |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 2.738 | 1.68 | 2.132 | 12 | 12 |
+| 2 | 1.643 | 1.12 | 1.580 | 14 | 15 |
+| 4 | 2.738 | 1.04 | 2.484 | 14 | 26 |
+
+- **Diễn biến theo rate:**
+  - `-np 1`: giữ `p95 TTFT` dưới 2 s đến `2.738 req/s` (`1.68 s`), sang `3.286 req/s` vượt SLO (`2.16 s`) và hàng chờ dài ra.
+  - `-np 2`: knee tụt xuống `1.643 req/s` (`1.12 s`), từ `2.191 req/s` vọt lên `4.76 s` do tranh chấp giữa 2 slot khi dồn request.
+  - `-np 4`: giữ `p95 TTFT` thấp nhất ở mọi mức tải nhẹ/trung bình (`0.39 s` ở `1.095 req/s`, `1.04 s` ở `2.738 req/s`) và đạt goodput cao nhất (**2.484 req/s**), trước khi vỡ SLO ở `3.286 req/s` (`2.67 s`).
+- **Đánh đổi khi thêm slot (ITL):** Thêm slot giúp giảm xếp hàng khi request đến dồn (hạ `p95 TTFT` và tăng goodput ở `-np 4`), nhưng đánh đổi bằng nhịp decode chậm hơn: `ITL p50` tăng từ **12 ms** (`-np 1`) lên **26 ms** tại knee (`-np 4`, tối đa 28 ms ở mức cao hơn) do các slot phải chia sẻ băng thông GPU khi decode song song. Tuy nhiên, `26 ms` vẫn thấp hơn rất nhiều so với ngưỡng SLO `100 ms`.
 
 ![Knee](../results/sweep.svg)
 
 ## Giới hạn
 
-[điền: điều gì có thể làm số của bạn sai hoặc không áp dụng được ở nơi khác: máy đang chạy app khác, số lần lặp, model nhỏ hơn đề, tập văn bản KLD nhỏ, task tiếng Việt chỉ 30 câu…]
+- **Cỡ model nhỏ hơn đề:** Máy dùng `Qwen3-1.7B` (tier 8 GB) thay vì `Qwen3-8B` như đề mặc định, nên tốc độ tuyệt đối (`tg128`, `pp512`) và mức knee (req/s) cao hơn đáng kể so với kịch bản `8B` trên CPU/laptop yếu hơn.
+- **Base logits KLD:** Vì chưa có file base logits 16-bit (`BF16`) của GV, bước 3 dùng `Qwen3-1.7B-Q8_0.gguf` làm `--base-model` cho KLD (8 chunk × 512 token). Số KLD của `Q4_K_M` thực chất phản ánh độ lệch so với `Q8_0` chứ không phải `BF16` gốc.
+- **Kích thước mẫu & số lần lặp:** `llama-bench` lặp 3 lần (`--repeats 3`); bộ KLD chỉ gồm 8 chunk × 512 token; cửa 3 mới kiểm tra 30 task tiếng Việt ngắn (`n_predict = 32`); bước 4 bắn 20 request/mức và chưa chạy cửa 2 (needle-in-a-haystack ở 16k/32k).
+- **Môi trường laptop:** Đo trên laptop có GPU rời (`RTX 4060 Laptop GPU`) chạy Windows 10 trong điều kiện có thể có tiến trình nền và giới hạn nhiệt (thermal throttling) khi chạy liên tục.
